@@ -1,0 +1,102 @@
+name: Linux patched build
+
+# Builds the patched ShareX Linux x64 tarball on push to this branch (or by hand).
+# Only Linux is packaged; the Avalonia fork packages are cached between runs.
+on:
+  push:
+    branches:
+      - linux-patched
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-patched-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AVALONIA_FORK_REF: 44a2cafd2b033bcecf4446307cb3c409949adfad
+
+jobs:
+  linux-x64:
+    name: Linux x64 tarball
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Read versions
+        id: versions
+        run: |
+          avalonia=$(sed -n 's:.*<PackageVersion Include="Avalonia" Version="\([^"]*\)".*:\1:p' Directory.Packages.props | head -1)
+          [ -n "$avalonia" ] || { echo "No Avalonia version in Directory.Packages.props" >&2; exit 1; }
+          sharex=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -1)
+          echo "avalonia=$avalonia" >> "$GITHUB_OUTPUT"
+          echo "sharex=$sharex" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Avalonia packages
+        id: avalonia-cache
+        uses: actions/cache@v4
+        with:
+          path: avalonia-nuget
+          key: avalonia-nuget-v2-${{ env.AVALONIA_FORK_REF }}-${{ steps.versions.outputs.avalonia }}
+
+      - name: Checkout ShareX/Avalonia
+        if: steps.avalonia-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v6
+        with:
+          repository: ShareX/Avalonia
+          ref: ${{ env.AVALONIA_FORK_REF }}
+          submodules: recursive
+          path: Avalonia
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Pack Avalonia desktop packages
+        if: steps.avalonia-cache.outputs.cache-hit != 'true'
+        working-directory: Avalonia
+        run: |
+          ./build.sh \
+            --target CreateNugetPackages \
+            --skip Clean \
+            --configuration Release \
+            --pack-desktop-only \
+            --skip-tests \
+            --force-nuget-version "${{ steps.versions.outputs.avalonia }}"
+          mkdir -p "$GITHUB_WORKSPACE/avalonia-nuget"
+          cp artifacts/nuget/*.nupkg "$GITHUB_WORKSPACE/avalonia-nuget/"
+
+      - name: Place Avalonia packages for NuGet
+        run: |
+          dest="$(cd "$GITHUB_WORKSPACE/.." && pwd)/Avalonia/artifacts/nuget"
+          mkdir -p "$dest"
+          cp avalonia-nuget/*.nupkg "$dest"/
+          echo "$(ls "$dest" | wc -l) packages in $dest"
+
+      - name: Build Linux tarball
+        run: Scripts/install-linux.sh --package "$RUNNER_TEMP/package"
+
+      - name: Upload tarball artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShareX-${{ steps.versions.outputs.sharex }}-linux-x64
+          path: ${{ runner.temp }}/package/ShareX-${{ steps.versions.outputs.sharex }}-linux-x64.tar.gz
+          if-no-files-found: error
+
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag=linux-patched-build
+          asset="$RUNNER_TEMP/ShareX-linux-x64-patched.tar.gz"
+          cp "$RUNNER_TEMP/package/ShareX-${{ steps.versions.outputs.sharex }}-linux-x64.tar.gz" "$asset"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "Linux patched build" --notes "Patched ShareX Linux x64 build from the linux-patched branch."
+          fi
+          gh release upload "$tag" "$asset" --repo "$GITHUB_REPOSITORY" --clobber
