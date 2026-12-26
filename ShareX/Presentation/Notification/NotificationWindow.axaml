@@ -59,7 +59,7 @@
                     CornerRadius="4"
                     ClipToBounds="True"
                     BorderBrush="{DynamicResource ShareX.Brush.Accent.Border}"
-                    BorderThickness="1"
+                    BorderThickness="0"
                     PointerPressed="OnCardPointerPressed"
                     PointerMoved="OnCardPointerMoved"
                     PointerReleased="OnCardPointerReleased">
