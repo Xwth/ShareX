@@ -235,6 +235,7 @@
                     Background="{DynamicResource ShareX.Brush.Background.Toolbar}"
                     BorderBrush="{DynamicResource ShareX.Brush.Separator}"
                     BorderThickness="0,0,0,1"
+                    IsVisible="False"
                     chrome:WindowDecorationProperties.ElementRole="TitleBar">
                 <Grid ColumnDefinitions="*,Auto">
                     <StackPanel Margin="{Binding TitleBarContentMargin}"
